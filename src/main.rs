@@ -1,4 +1,4 @@
-use std::{fs, io};
+use std::{fs,io,};
 
 struct Process {
     pid: u32,
@@ -6,7 +6,7 @@ struct Process {
 }
 
 fn read_processes() -> io::Result<Vec<Process>> {
-    let mut processes: Vec<Process> = Vec::new();
+    let mut processes = Vec::new();
 
     for entry in fs::read_dir("/proc")? {
         let entry = entry?;
@@ -18,31 +18,34 @@ fn read_processes() -> io::Result<Vec<Process>> {
             continue;
         };
 
-        let bytes = match fs::read(format!("/proc/{pid}/status")) {
-            Ok(bytes) => bytes,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
-            Err(error) => return Err(error),
-        };
-        let text = String::from_utf8_lossy(&bytes);
-
-        let Some(name) = text
-            .lines()
-            .find_map(|line| line.strip_prefix("Name:").map(str::trim))
-        else {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "missing Name in status",
-            ));
+        let Some(process) = read_process(pid)? else {
+            continue;
         };
 
-        processes.push(Process {
-            pid,
-            name: name.to_string(),
-        });
+        processes.push(process);
     }
 
-    processes.sort_by_key(|process| process.pid);
     Ok(processes)
+}
+
+fn read_process(pid: u32) -> io::Result<Option<Process>> {
+    let bytes = match fs::read(format!("/proc/{pid}/status")) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+
+    let text = String::from_utf8_lossy(&bytes);
+    let name = find_status_value(&text, "Name").unwrap_or("?").to_string();
+
+    Ok(Some(Process { pid, name }))
+}
+
+fn find_status_value<'a>(status: &'a str, key: &str) -> Option<&'a str> {
+    status
+        .lines()
+        .find_map(|line| line.strip_prefix(key)?.strip_prefix(":"))
+        .map(str::trim)
 }
 
 fn main() -> io::Result<()> {
