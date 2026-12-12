@@ -1,9 +1,10 @@
-use std::{fs,io,};
+use std::{fs,io};
 
 struct Process {
     pid: u32,
     name: String,
     ram: u64,
+    path: String,
 }
 
 fn invalid_data(message: &str) -> io::Error {
@@ -53,8 +54,18 @@ fn read_process(pid: u32) -> io::Result<Option<Process>> {
         }
         None => 0, // kernel threads have no VmRSS
     };
+    let path = read_path(pid)?;
 
-    Ok(Some(Process { pid, name, ram }))
+    Ok(Some(Process { pid, name, ram, path }))
+}
+
+fn read_path(pid: u32) -> io::Result<String> {
+    match fs::read_link(format!("/proc/{pid}/exe")) {
+        Ok(path) => Ok(path.display().to_string()),
+        Err(error) if error.kind() == io::ErrorKind::PermissionDenied => Ok("(permission denied)".to_string()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok("-".to_string()),
+        Err(error) => return Err(error),
+    }
 }
 
 fn find_status_value<'a>(status: &'a str, key: &str) -> Option<&'a str> {
@@ -66,7 +77,7 @@ fn find_status_value<'a>(status: &'a str, key: &str) -> Option<&'a str> {
 
 fn main() -> io::Result<()> {
     for process in read_processes()? {
-        println!("pid: {}\nname: {}\nram: {} bytes\n", process.pid, process.name, process.ram);
+        println!("pid: {}\nname: {}\nram: {} bytes\npath: {}\n", process.pid, process.name, process.ram, process.path);
     }
 
     Ok(())
