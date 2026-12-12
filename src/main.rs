@@ -3,6 +3,11 @@ use std::{fs,io,};
 struct Process {
     pid: u32,
     name: String,
+    ram: u64,
+}
+
+fn invalid_data(message: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, message)
 }
 
 fn read_processes() -> io::Result<Vec<Process>> {
@@ -37,8 +42,19 @@ fn read_process(pid: u32) -> io::Result<Option<Process>> {
 
     let text = String::from_utf8_lossy(&bytes);
     let name = find_status_value(&text, "Name").unwrap_or("?").to_string();
+    let ram = match find_status_value(&text, "VmRSS") {
+        Some(value) => {
+            value
+                .split_whitespace()
+                .next()
+                .and_then(|number| number.parse::<u64>().ok())
+                .ok_or_else(|| invalid_data("invalid VmRSS"))?
+                * 1024
+        }
+        None => 0, // kernel threads have no VmRSS
+    };
 
-    Ok(Some(Process { pid, name }))
+    Ok(Some(Process { pid, name, ram }))
 }
 
 fn find_status_value<'a>(status: &'a str, key: &str) -> Option<&'a str> {
@@ -50,7 +66,7 @@ fn find_status_value<'a>(status: &'a str, key: &str) -> Option<&'a str> {
 
 fn main() -> io::Result<()> {
     for process in read_processes()? {
-        println!("{:>7} {}", process.pid, process.name);
+        println!("pid: {}\nname: {}\nram: {} bytes\n", process.pid, process.name, process.ram);
     }
 
     Ok(())
