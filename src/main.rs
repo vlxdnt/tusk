@@ -1,4 +1,4 @@
-use std::{collections::HashMap, fs, io};
+use std::{collections::HashMap, fs, io, thread, time::Duration};
 
 struct Process {
     pid: u32,
@@ -6,6 +6,9 @@ struct Process {
     ram: u64,
     path: String,
     user: String,
+    cpu_ticks: u64,
+    start_time: u64,
+    cpu_percent: f32,
 }
 
 fn invalid_data(message: &str) -> io::Error {
@@ -65,12 +68,19 @@ fn read_process(pid: u32, users: &HashMap<u32, String>) -> io::Result<Option<Pro
 
     let user = users.get(&uid).cloned().unwrap_or_else(|| uid.to_string());
 
+    let Some((cpu_ticks, start_time)) = read_stat(pid)? else {
+        return Ok(None);
+    };
+
     Ok(Some(Process {
         pid,
         name,
         ram,
         path,
         user,
+        cpu_ticks,
+        start_time,
+        cpu_percent: 0.0,
     }))
 }
 
@@ -103,6 +113,117 @@ fn read_users() -> io::Result<HashMap<u32, String>> {
     Ok(users)
 }
 
+fn read_stat(pid: u32) -> io::Result<Option<(u64, u64)>> {
+    let bytes = match fs::read(format!("/proc/{pid}/stat")) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+
+    let stat = String::from_utf8_lossy(&bytes);
+
+    let (_, rest) = stat
+        .rsplit_once(')')
+        .ok_or_else(|| invalid_data("missing ')' in stat"))?;
+
+    let fields: Vec<&str> = rest.split_whitespace().collect();
+
+    let number = |index: usize| {
+        fields
+            .get(index)
+            .and_then(|field| field.parse::<u64>().ok())
+            .ok_or_else(|| invalid_data("invalid number in stat"))
+    };
+
+    let utime = number(11)?;
+    let stime = number(12)?;
+    let starttime = number(19)?;
+
+    Ok(Some((utime + stime, starttime)))
+}
+
+struct CpuTimes {
+    total: u64,
+    idle: u64,
+}
+
+fn read_cpu() -> io::Result<CpuTimes> {
+    let bytes = fs::read("/proc/stat")?;
+    let text = String::from_utf8_lossy(&bytes);
+
+    let line = text
+        .lines()
+        .find_map(|line| line.strip_prefix("cpu "))
+        .ok_or_else(|| invalid_data("missing cpu line in /proc/stat"))?;
+
+    let values = line
+        .split_whitespace()
+        .take(8)
+        .map(|value| {
+            value
+                .parse::<u64>()
+                .map_err(|_| invalid_data("invalid number in /proc/stat"))
+        })
+        .collect::<io::Result<Vec<u64>>>()?;
+
+    if values.len() < 5 {
+        return Err(invalid_data("short cpu line in /proc/stat"));
+    }
+
+    Ok(CpuTimes {
+        total: values.iter().sum(),
+        idle: values[3] + values[4],
+    })
+}
+
+fn percent(part: u64, whole: u64) -> f32 {
+    if whole == 0 {
+        return 0.0;
+    }
+    (part as f64 * 100.0 / whole as f64).min(100.0) as f32
+}
+
+// remembers the previous sample, because CPU usage is the difference between two samples
+struct Monitor {
+    previous_cpu: CpuTimes,
+    previous_ticks: HashMap<(u32, u64), u64>,
+    processes: Vec<Process>,
+}
+
+impl Monitor {
+    fn new() -> io::Result<Self> {
+        let mut monitor = Self {
+            previous_cpu: read_cpu()?,
+            previous_ticks: HashMap::new(),
+            processes: Vec::new(),
+        };
+        monitor.refresh()?;
+        Ok(monitor)
+    }
+
+    fn refresh(&mut self) -> io::Result<()> {
+        let cpu = read_cpu()?;
+        let mut processes = read_processes()?;
+        let elapsed_ticks = cpu.total.saturating_sub(self.previous_cpu.total);
+
+        for process in &mut processes {
+            // a process that started since the last sample has nothing to compare with
+            if let Some(&before) = self.previous_ticks.get(&(process.pid, process.start_time)) {
+                let used = process.cpu_ticks.saturating_sub(before);
+                process.cpu_percent = percent(used, elapsed_ticks);
+            }
+        }
+
+        self.previous_ticks = processes
+            .iter()
+            .map(|process| ((process.pid, process.start_time), process.cpu_ticks))
+            .collect();
+        self.previous_cpu = cpu;
+        self.processes = processes;
+        Ok(())
+    }
+}
+
 fn find_status_value<'a>(status: &'a str, key: &str) -> Option<&'a str> {
     status
         .lines()
@@ -111,10 +232,22 @@ fn find_status_value<'a>(status: &'a str, key: &str) -> Option<&'a str> {
 }
 
 fn main() -> io::Result<()> {
-    for process in read_processes()? {
+    let mut monitor = Monitor::new()?;
+
+    thread::sleep(Duration::from_secs(1));
+    monitor.refresh()?;
+
+    for process in &monitor.processes {
         println!(
-            "pid: {}\nname: {}\nram: {} bytes\npath: {}\nuser: {}\n",
-            process.pid, process.name, process.ram, process.path, process.user
+            "pid: {}\nname: {}\ncpu: {:.1}%\nram: {} bytes\npath: {}\nuser: {}\ncpu ticks: {}\nstart time: {}\n",
+            process.pid,
+            process.name,
+            process.cpu_percent,
+            process.ram,
+            process.path,
+            process.user,
+            process.cpu_ticks,
+            process.start_time
         );
     }
 
