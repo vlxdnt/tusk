@@ -1,4 +1,4 @@
-use crate::parse::{find_bytes, find_value, invalid_data};
+use super::parse::{find_bytes, find_value, invalid_data};
 use std::{collections::HashMap, fs, io};
 
 pub struct Process {

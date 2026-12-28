@@ -1,5 +1,5 @@
-use crate::process::{Process, read_processes};
-use crate::system::{CpuTimes, Memory, read_cpu, read_memory};
+use super::process::{Process, read_processes};
+use super::system::{CpuTimes, Memory, read_cpu, read_memory};
 use std::{collections::HashMap, io};
 
 // remembers the previous sample, because CPU usage is the difference between two samples

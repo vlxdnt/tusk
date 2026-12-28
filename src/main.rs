@@ -1,36 +1,23 @@
-mod monitor;
-mod parse;
-mod process;
-mod system;
+mod core;
+mod ui;
 
-use crate::monitor::Monitor;
-use std::{io, thread, time::Duration};
+use crate::{core::monitor::Monitor, ui::App};
+use eframe::egui;
+use std::error::Error;
 
-fn main() -> io::Result<()> {
-    let mut monitor = Monitor::new()?;
+fn main() -> Result<(), Box<dyn Error>> {
+    // created before the window, so a startup failure is reported by main
+    let monitor = Monitor::new()?;
 
-    thread::sleep(Duration::from_secs(1));
-    monitor.refresh()?;
-
-    for process in &monitor.processes {
-        println!(
-            "pid: {}\nppid: {}\nname: {}\ncpu: {:.1}%\nram: {} bytes\npath: {}\nuser: {}\ncpu ticks: {}\nstart time: {}\n",
-            process.pid,
-            process.ppid,
-            process.name,
-            process.cpu_percent,
-            process.ram,
-            process.path,
-            process.user,
-            process.cpu_ticks,
-            process.start_time
-        );
-    }
-
-    println!(
-        "total cpu: {:.1}%\nmemory: {} / {} bytes",
-        monitor.total_cpu, monitor.memory.used, monitor.memory.total
-    );
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default().with_inner_size([1100.0, 700.0]),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "Tusk",
+        options,
+        Box::new(|cc| Ok(Box::new(App::new(&cc.egui_ctx, monitor)))),
+    )?;
 
     Ok(())
 }

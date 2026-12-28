@@ -1,4 +1,4 @@
-use crate::parse::{find_bytes, invalid_data};
+use super::parse::{find_bytes, invalid_data};
 use std::{fs, io};
 
 pub struct CpuTimes {
