@@ -11,6 +11,11 @@ struct Process {
     cpu_percent: f32,
 }
 
+struct Memory {
+    total: u64,
+    used: u64,
+}
+
 fn invalid_data(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
 }
@@ -47,21 +52,11 @@ fn read_process(pid: u32, users: &HashMap<u32, String>) -> io::Result<Option<Pro
     };
 
     let text = String::from_utf8_lossy(&bytes);
-    let name = find_status_value(&text, "Name").unwrap_or("?").to_string();
-    let ram = match find_status_value(&text, "VmRSS") {
-        Some(value) => {
-            value
-                .split_whitespace()
-                .next()
-                .and_then(|number| number.parse::<u64>().ok())
-                .ok_or_else(|| invalid_data("invalid VmRSS"))?
-                * 1024 // convert to bytes
-        }
-        None => 0, // kernel threads have no VmRSS
-    };
+    let name = find_value(&text, "Name").unwrap_or("?").to_string();
+    let ram = find_bytes(&text, "VmRSS")?.unwrap_or(0); // kernel threads have no VmRSS
     let path = read_path(pid)?;
 
-    let uid = find_status_value(&text, "Uid")
+    let uid = find_value(&text, "Uid")
         .and_then(|value| value.split_whitespace().nth(1))
         .and_then(|uid| uid.parse::<u32>().ok())
         .ok_or_else(|| invalid_data("invalid Uid"))?;
@@ -176,6 +171,20 @@ fn read_cpu() -> io::Result<CpuTimes> {
     })
 }
 
+fn read_memory() -> io::Result<Memory> {
+    let bytes = fs::read("/proc/meminfo")?;
+    let text = String::from_utf8_lossy(&bytes);
+
+    let total = find_bytes(&text, "MemTotal")?.ok_or_else(|| invalid_data("missing MemTotal"))?;
+    let available =
+        find_bytes(&text, "MemAvailable")?.ok_or_else(|| invalid_data("missing MemAvailable"))?;
+
+    Ok(Memory {
+        total,
+        used: total.saturating_sub(available),
+    })
+}
+
 fn percent(part: u64, whole: u64) -> f32 {
     if whole == 0 {
         return 0.0;
@@ -188,6 +197,8 @@ struct Monitor {
     previous_cpu: CpuTimes,
     previous_ticks: HashMap<(u32, u64), u64>,
     processes: Vec<Process>,
+    total_cpu: f32,
+    memory: Memory,
 }
 
 impl Monitor {
@@ -196,6 +207,8 @@ impl Monitor {
             previous_cpu: read_cpu()?,
             previous_ticks: HashMap::new(),
             processes: Vec::new(),
+            total_cpu: 0.0,
+            memory: read_memory()?,
         };
         monitor.refresh()?;
         Ok(monitor)
@@ -204,7 +217,10 @@ impl Monitor {
     fn refresh(&mut self) -> io::Result<()> {
         let cpu = read_cpu()?;
         let mut processes = read_processes()?;
+        let memory = read_memory()?;
         let elapsed_ticks = cpu.total.saturating_sub(self.previous_cpu.total);
+        let idle_ticks = cpu.idle.saturating_sub(self.previous_cpu.idle);
+        self.total_cpu = percent(elapsed_ticks.saturating_sub(idle_ticks), elapsed_ticks);
 
         for process in &mut processes {
             // a process that started since the last sample has nothing to compare with
@@ -220,15 +236,29 @@ impl Monitor {
             .collect();
         self.previous_cpu = cpu;
         self.processes = processes;
+        self.memory = memory;
         Ok(())
     }
 }
 
-fn find_status_value<'a>(status: &'a str, key: &str) -> Option<&'a str> {
-    status
-        .lines()
+fn find_value<'a>(text: &'a str, key: &str) -> Option<&'a str> {
+    text.lines()
         .find_map(|line| line.strip_prefix(key)?.strip_prefix(":"))
         .map(str::trim)
+}
+
+fn find_bytes(text: &str, key: &str) -> io::Result<Option<u64>> {
+    match find_value(text, key) {
+        Some(value) => {
+            let number = value
+                .split_whitespace()
+                .next()
+                .and_then(|number| number.parse::<u64>().ok())
+                .ok_or_else(|| invalid_data(&format!("invalid {key}")))?;
+            Ok(Some(number * 1024)) // convert to bytes
+        }
+        None => Ok(None),
+    }
 }
 
 fn main() -> io::Result<()> {
@@ -250,6 +280,11 @@ fn main() -> io::Result<()> {
             process.start_time
         );
     }
+
+    println!(
+        "total cpu: {:.1}%\nmemory: {} / {} bytes",
+        monitor.total_cpu, monitor.memory.used, monitor.memory.total
+    );
 
     Ok(())
 }
