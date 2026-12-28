@@ -2,6 +2,7 @@ use std::{collections::HashMap, fs, io, thread, time::Duration};
 
 struct Process {
     pid: u32,
+    ppid: u32,
     name: String,
     ram: u64,
     path: String,
@@ -55,6 +56,9 @@ fn read_process(pid: u32, users: &HashMap<u32, String>) -> io::Result<Option<Pro
     let name = find_value(&text, "Name").unwrap_or("?").to_string();
     let ram = find_bytes(&text, "VmRSS")?.unwrap_or(0); // kernel threads have no VmRSS
     let path = read_path(pid)?;
+    let ppid = find_value(&text, "PPid")
+        .and_then(|ppid| ppid.parse::<u32>().ok())
+        .ok_or_else(|| invalid_data("missing ppid"))?;
 
     let uid = find_value(&text, "Uid")
         .and_then(|value| value.split_whitespace().nth(1))
@@ -69,6 +73,7 @@ fn read_process(pid: u32, users: &HashMap<u32, String>) -> io::Result<Option<Pro
 
     Ok(Some(Process {
         pid,
+        ppid,
         name,
         ram,
         path,
@@ -269,8 +274,9 @@ fn main() -> io::Result<()> {
 
     for process in &monitor.processes {
         println!(
-            "pid: {}\nname: {}\ncpu: {:.1}%\nram: {} bytes\npath: {}\nuser: {}\ncpu ticks: {}\nstart time: {}\n",
+            "pid: {}\nppid: {}\nname: {}\ncpu: {:.1}%\nram: {} bytes\npath: {}\nuser: {}\ncpu ticks: {}\nstart time: {}\n",
             process.pid,
+            process.ppid,
             process.name,
             process.cpu_percent,
             process.ram,
