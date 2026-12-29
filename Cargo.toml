@@ -7,6 +7,7 @@ edition = "2024"
 eframe = { version = "0.38.1", default-features = false, features = ["default_fonts", "glow", "wayland", "x11"] }
 egui_extras = "0.38"
 egui_plot = "0.39"
+nix = { version = "0.32.0", features = ["signal"] }
 
 [[bin]]
 name = "tusk"
