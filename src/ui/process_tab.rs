@@ -1,5 +1,6 @@
 use crate::{
     core::process::Process,
+    ui::actions::Actions,
     ui::app::format_bytes,
     ui::tree::{self, Row},
 };
@@ -45,6 +46,8 @@ pub struct ProcessTab {
     filter: String,
     // pids whose children are hidden in the tree view
     collapsed: HashSet<u32>,
+    // the selected process and the signals sent to it
+    actions: Actions,
 }
 
 impl Default for ProcessTab {
@@ -55,6 +58,7 @@ impl Default for ProcessTab {
             ascending: false,
             filter: String::new(),
             collapsed: HashSet::new(),
+            actions: Actions::default(),
         }
     }
 }
@@ -62,6 +66,7 @@ impl Default for ProcessTab {
 impl ProcessTab {
     pub fn show(&mut self, ui: &mut egui::Ui, processes: &[Process]) {
         self.show_toolbar(ui, processes);
+        self.actions.show(ui, processes);
         ui.add_space(4.0);
         self.show_table(ui, processes);
     }
@@ -150,8 +155,12 @@ impl ProcessTab {
         let mut clicked_header = None;
         let mut toggled = None;
 
+        // otherwise clicking on text starts selecting it instead of the row
+        ui.style_mut().interaction.selectable_labels = false;
+
         TableBuilder::new(ui)
             .striped(true)
+            .sense(egui::Sense::click())
             .cell_layout(egui::Layout::left_to_right(egui::Align::Center))
             .column(Column::initial(260.0).at_least(120.0).clip(true))
             .column(Column::exact(70.0))
@@ -177,6 +186,7 @@ impl ProcessTab {
                 body.rows(ROW_HEIGHT, rows.len(), |mut table_row| {
                     let row = &rows[table_row.index()];
                     let process = &processes[row.index];
+                    table_row.set_selected(self.actions.is_selected(process));
 
                     table_row.col(|ui| {
                         if self.view == View::Tree {
@@ -214,6 +224,9 @@ impl ProcessTab {
                         // a long path is cut off, hovering shows all of it
                         ui.label(&process.path).on_hover_text(&process.path);
                     });
+
+                    self.actions
+                        .handle_row(&table_row.response(), process, processes);
                 });
             });
 

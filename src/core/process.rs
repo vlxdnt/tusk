@@ -40,7 +40,7 @@ pub fn read_processes() -> io::Result<Vec<Process>> {
 fn read_process(pid: u32, users: &HashMap<u32, String>) -> io::Result<Option<Process>> {
     let bytes = match fs::read(format!("/proc/{pid}/status")) {
         Ok(bytes) => bytes,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) if has_exited(&error) => return Ok(None),
         Err(error) => return Err(error),
     };
 
@@ -76,6 +76,12 @@ fn read_process(pid: u32, users: &HashMap<u32, String>) -> io::Result<Option<Pro
     }))
 }
 
+// a process that exits while we read it gives one of these two errors
+fn has_exited(error: &io::Error) -> bool {
+    const ESRCH: i32 = 3; // "No such process"
+    error.kind() == io::ErrorKind::NotFound || error.raw_os_error() == Some(ESRCH)
+}
+
 fn read_path(pid: u32) -> io::Result<String> {
     match fs::read_link(format!("/proc/{pid}/exe")) {
         Ok(path) => Ok(path.display().to_string()),
@@ -105,10 +111,15 @@ fn read_users() -> io::Result<HashMap<u32, String>> {
     Ok(users)
 }
 
+// none if no process has this pid
+pub fn read_start_time(pid: u32) -> io::Result<Option<u64>> {
+    Ok(read_stat(pid)?.map(|(_, start_time)| start_time))
+}
+
 fn read_stat(pid: u32) -> io::Result<Option<(u64, u64)>> {
     let bytes = match fs::read(format!("/proc/{pid}/stat")) {
         Ok(bytes) => bytes,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) if has_exited(&error) => return Ok(None),
         Err(error) => return Err(error),
     };
 

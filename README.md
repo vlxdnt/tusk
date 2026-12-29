@@ -11,6 +11,7 @@ A task manager for Linux, written in Rust with [egui](https://github.com/emilk/e
 - Total CPU and memory usage, graphed over the last minute
 - Light, dark and system themes
 - Data refreshed every second
+- Right-click menu to send signals to a process: End (`SIGTERM`), Force kill (`SIGKILL`), Pause (`SIGSTOP`) and Resume (`SIGCONT`), with a confirmation before the first two
 
 ## Requirements
 
